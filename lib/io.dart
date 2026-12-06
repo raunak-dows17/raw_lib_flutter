@@ -12,15 +12,15 @@
 /// );
 /// ```
 ///
-/// The core library never imports `dart:io`, so `package:raw_lib/raw_lib.dart`
-/// stays web-safe.
+/// The transport core never imports `dart:io`; this library adds the file
+/// helpers only where `dart:io` exists.
 library;
 
 import 'dart:io';
 
-import 'package:raw_lib/raw_lib.dart';
+import 'package:raw_lib/client.dart';
 
-export 'package:raw_lib/raw_lib.dart';
+export 'package:raw_lib/client.dart';
 
 /// File-based uploads on top of [UploadClient].
 extension RawLibIoUpload on UploadClient {

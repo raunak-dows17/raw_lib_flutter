@@ -1,23 +1,27 @@
 # raw_lib
 
-A Flutter and Dart **client SDK** for [`raw_lib`](https://github.com/raunak-dows17/raw_lib)
-Node backends — and for any REST API that is not.
+A Flutter **client SDK** and small app framework for
+[`raw_lib`](https://github.com/raunak-dows17/raw_lib) Node backends — and for any
+REST API that is not.
 
 - **Rawly first.** One `POST` carries a batch of intents and returns one snapshot,
   exactly as `raw_lib/rawly` speaks it.
 - **Backend-agnostic.** The same client also speaks plain REST, so the session,
   retries, cache, pagination, uploads, and error model are useful with any
   backend.
-- **Every Flutter platform.** The core imports neither `dart:io` nor Flutter, so
-  it runs on Android, iOS, web, macOS, Windows, and Linux — and in plain Dart
-  servers and scripts.
+- **GetX-simple, Bloc-safe state.** `RawStore`, `RawValue`, `RawScope`, async
+  commands, and a typed router ship in the same package. No global service
+  locator, no `emit`-after-close crashes, no context-free navigation.
+- **Every Flutter platform.** Android, iOS, web, macOS, Windows, and Linux. The
+  transport core avoids `dart:io`, so client-only scripts still run with
+  `dart run`.
 - **One error type.** Transport failures, HTTP error envelopes, and failed
   intents all become `RawLibException` with a normalized kind, field errors, and
   a user-safe message.
 
 ```yaml
 dependencies:
-  raw_lib: ^2.0.0
+  raw_lib: ^2.1.0
 ```
 
 ```dart
@@ -59,9 +63,15 @@ dart run example/quickstart.dart
 - [Errors](#errors)
 - [Retry, cache, and de-duplication](#retry-cache-and-de-duplication)
 - [Cancellation and logging](#cancellation-and-logging)
+- [App framework](#app-framework)
+- [Reactive stores](#reactive-stores)
+- [Scope and dependency injection](#scope-and-dependency-injection)
+- [Async commands](#async-commands)
+- [Typed routing](#typed-routing)
+- [Widgets and app bootstrap](#widgets-and-app-bootstrap)
 - [Platform support](#platform-support)
 - [Testing](#testing)
-- [Migrating from 1.x](#migrating-from-1x)
+- [Migrating from 1.x, GetX, or Bloc](#migrating-from-1x-getx-or-bloc)
 
 ---
 
@@ -375,6 +385,197 @@ final client = RawLibClient(
 
 Logs redact `Authorization`, cookies, and token/password fields.
 
+## App framework
+
+2.1 adds the parts GetX makes easy and Bloc makes reliable, without the failure
+modes of either:
+
+| Problem | This package |
+|---|---|
+| GetX DI is a global hashmap; `Get.find` fails at runtime. | `RawScope` is a tree with typed keys, constructor injection, child scopes, test overrides, cycle detection, and useful errors. |
+| GetX lifecycle is implicit and leaks. | The scope owns what it creates. Stores get `onInit`, `onReady`, `onDispose`, `mounted`, reverse-order disposal, and auto-cancelled workers/commands. |
+| GetX `Obx` misses conditional reads; `Obx` vs `update()` is two models. | One primitive: `Readable<T>`. `RawBuilder` re-tracks dependencies on every build, so `if` branches are safe. |
+| Bloc crashes with “Cannot emit new states after calling close.” | `RawStateStore.emit` is guarded: debug assert, release no-op, observer event. Commands check lifecycle automatically. |
+| Bloc silently dedupes equal states. | `RawStateStore` notifies equal states by default; `RawValue` exposes `equals` and `distinct: false`. |
+| Bloc state explosion and boilerplate. | `RawAsync<T>` covers idle/loading/data/error. Plain `RawValue` fields cover simple screens. |
+| Bloc has no DI and verbose async transformers. | `RawScope` is built in. `RawCommand` has restartable, sequential, and droppable modes, run tokens, stale-result guards, and cancellation. |
+| GetX context-free navigation is a footgun. | Typed routes, guards, redirects, deep links, and `RawNav.of(context)`. Services use an app-owned `RawMessenger`. |
+
+Everything below is available from the main import:
+
+```dart
+import 'package:raw_lib/raw_lib.dart';
+```
+
+For client-only Dart scripts and servers, import `package:raw_lib/client.dart`
+instead; it does not pull in Flutter. The deeper architecture notes and design
+rules are in [doc/state.md](doc/state.md).
+
+## Reactive stores
+
+```dart
+class CounterStore extends RawStore {
+  final count = 0.obs;
+  late final doubled = computed(() => count.value * 2);
+
+  void increment() => count.update((value) => value + 1);
+}
+```
+
+```dart
+RawBuilder(
+  builder: (context) {
+    final counter = RawScopeProvider.of(context).read<CounterStore>();
+    return Text('${counter.doubled.value}');
+  },
+)
+```
+
+- `RawValue<T>` is writable and reactive; `Readable<T>` is the read-only view.
+- `RawComputed<T>` is lazy, cached, and re-tracks conditional dependencies.
+- `RawTransaction.run(() { ... })` batches a group of writes into one update.
+- `RawStateStore<S>` is the Cubit-like option when a screen needs an explicit
+  state machine.
+- Workers (`ever`, `once`, `debounce`, `interval`) are owned by the store and
+  cancelled with it.
+
+## Scope and dependency injection
+
+```dart
+final scope = RawScope.root()
+  ..put(RawLibClient(baseUrl: 'https://api.example.com'))
+  ..putLazy<CounterStore>((_) => CounterStore())
+  ..putLazy<StoriesStore>(
+    (scope) => StoriesStore(scope.read<RawLibClient>()),
+  );
+
+final counter = scope.read<CounterStore>();
+```
+
+- Child scopes shadow parents; parent singletons survive child disposal.
+- Lazy factories are created once and detect cycles.
+- `RawKey<T>` gives explicit, typed keys when two instances share a type.
+- `RawScope.test()` is isolated; there is no `Get.reset()` equivalent because
+  there is no global registry.
+- `RawScopeProvider` creates and disposes a feature scope in Flutter, and
+  `RawRoute.bind` does the same per route.
+
+## Async commands
+
+```dart
+class StoriesStore extends RawStore {
+  StoriesStore(this.client);
+
+  final RawLibClient client;
+  final state = RawAsyncValue<StoryPage>();
+
+  late final load = command<StoryPage>(
+    state: state,
+    mode: RawCommandMode.restartable,
+  );
+
+  Future<void> fetch(int page) {
+    return load.runWith((token) async {
+      final result = await client.rawly.call(
+        storiesList,
+        input: page,
+        cancelToken: token.toLibCancelToken(),
+      );
+      return result.unwrap();
+    });
+  }
+}
+```
+
+```dart
+RawAsyncBuilder<StoryPage>(
+  value: store.state,
+  idle: (context) => const SizedBox.shrink(),
+  loading: (context, previous) => const CircularProgressIndicator(),
+  data: (context, page) => StoryList(page.items),
+  error: (context, error, stack, previous) => ErrorView(error),
+)
+```
+
+- `RawAsync<T>` is `RawIdle`, `RawLoading`, `RawLoaded`, or `RawFailed`.
+- A newer run supersedes an older one; stale results are dropped.
+- Errors are captured in state, not thrown at the widget.
+- `cancel()` returns to the last successful data or idle.
+
+## Typed routing
+
+Dynamic segments use the same `/:id` shape as go_router:
+
+```dart
+final router = RawRouter(
+  routes: <RawRoute>[
+    RawRoute(
+      path: '/',
+      builder: (context, match) => const HomePage(),
+    ),
+    RawRoute(
+      path: '/stories/:id',
+      bind: (scope) {
+        scope.putLazy<StoryStore>(
+          (scope) => StoryStore(scope.read<RawLibClient>()),
+        );
+      },
+      builder: (context, match) => StoryPage(id: match.params['id']!),
+    ),
+    RawRoute(
+      path: '/files/*',
+      builder: (context, match) => FilesPage(path: match.params['*']!),
+    ),
+  ],
+  guard: (match) => session.isAuthenticated ? null : '/login',
+);
+```
+
+- Static routes win over `:parameter` routes, which win over `*` wildcards.
+- `match.params` holds `:id`; `match.query` holds query parameters.
+- `RawRoute.pathFor({'id': '42'}, query: {'tab': 'comments'})` builds
+  `/stories/42?tab=comments`.
+- Guards and redirects are async-aware and loop-capped.
+- `RawRoute.bind` creates a route scope that is disposed when the page is
+  popped.
+- Navigate with `RawNav.of(context).push('/stories/42')`, `.replace`, `.go`, or
+  `.pop`.
+
+## Widgets and app bootstrap
+
+| Widget | Purpose |
+|---|---|
+| `RawScopeProvider` | Create/provide a scope. |
+| `RawBuilder` | Rebuild on any reactive read inside the builder. |
+| `RawSelector` | Rebuild only when the selected value changes. |
+| `RawAsyncBuilder` | Render idle/loading/data/error branches. |
+| `RawListener` | Side effects after a value change, without rebuilding. |
+| `RawApp` | `MaterialApp.router` + root scope + router + messenger. |
+
+```dart
+final scope = RawScope.root()
+  ..put(RawLibClient(baseUrl: 'https://api.example.com'));
+
+void main() {
+  runApp(
+    RawApp(
+      scope: scope,
+      router: router,
+      theme: ThemeData.light(),
+      darkTheme: ThemeData.dark(),
+    ),
+  );
+}
+```
+
+`RawApp` registers `RawRouter` and an app-owned `RawMessenger` in the scope.
+Services can show snackbars and dialogs without a global navigator static:
+
+```dart
+final messenger = scope.read<RawMessenger>();
+messenger.showSnackBar(const SnackBar(content: Text('Saved')));
+```
+
 ## Platform support
 
 | Platform | HTTP | Uploads | Auth |
@@ -383,13 +584,19 @@ Logs redact `Authorization`, cookies, and token/password fields.
 | Web | Dio browser adapter | bytes | bearer, or cookies with `withCredentials` |
 | macOS / Windows / Linux | Dio IO adapter | bytes, or `io.dart` `File` | bearer |
 
-No platform plugins are required, so the package resolves and tests in plain
-Dart. The core is verified web-safe with `dart compile js`.
+No platform plugins are required. The package itself is Flutter-first (it
+depends on the Flutter SDK for `RawApp` and the widgets), but the transport
+entry point `package:raw_lib/client.dart` imports neither Flutter nor
+`dart:io`. That is why `example/quickstart.dart` still runs with
+`dart run`, and `package:raw_lib/io.dart` remains the only `dart:io` surface.
+
+Tests run with `flutter test`.
 
 ## Testing
 
 `package:raw_lib/testing.dart` ships a mock Dio adapter, fixtures, and a
-one-liner client:
+one-liner client. State tests can use `RawScope.test`, `RawRecorder`, and the
+same `expect` calls as the rest of the suite:
 
 ```dart
 import 'package:raw_lib/testing.dart';
@@ -405,10 +612,11 @@ final client = mockRawLibClient((request) {
 `MemoryTokenStore`, `FakeSession`-style `SessionProvider`s, and error envelopes
 are all available, and `MockHttpAdapter` records every request for assertions.
 
-## Migrating from 1.x
+## Migrating from 1.x, GetX, or Bloc
 
 1.x spoke a different protocol (a single RawQL envelope endpoint). 2.0 speaks
-Rawly and REST. See [MIGRATION.md](MIGRATION.md).
+Rawly and REST, and 2.1 adds the app framework. See [MIGRATION.md](MIGRATION.md)
+for the 1.x mapping and the GetX/Bloc cheat sheets.
 
 ## License
 

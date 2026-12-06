@@ -1,3 +1,5 @@
+// ignore_for_file: avoid_print
+
 // A runnable, offline tour of the client.
 //
 //   dart run example/quickstart.dart

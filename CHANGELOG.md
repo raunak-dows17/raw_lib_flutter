@@ -1,5 +1,58 @@
 # Changelog
 
+## 2.1.0
+
+The app framework: a GetX-simple, Bloc-safe state layer, DI container, async
+commands, and typed router in the same package.
+
+### Added
+
+- `RawValue<T>` / `Readable<T>` / `RawComputed<T>` / `RawEffect` /
+  `RawTransaction` — reactive state with dynamic dependency tracking, lazy
+  computed values, batched notifications, and `.obs` extensions.
+- `RawScope` / `RawKey<T>` — hierarchical dependency injection with typed keys,
+  lazy singletons, factories, child scopes, cycle detection, test overrides, and
+  reverse-order async disposal. No global service locator.
+- `RawStore` / `RawStateStore<S>` — lifecycle hooks (`onInit`, `onReady`,
+  `onDispose`), `mounted`, owned values/computeds, workers, commands, and
+  subscriptions.
+- `RawAsync<T>` / `RawAsyncValue<T>` — idle/loading/loaded/failed states with
+  previous-data retention.
+- `RawCommand<T>` — restartable, sequential, and droppable async commands with
+  run tokens, stale-result guards, cancellation, and guarded emits.
+- `RawWorker` — `ever`, `once`, `debounce`, and `interval`.
+- `RawObserver` / `RawLoggingObserver` — store lifecycle, state transitions,
+  value changes, command transitions, dropped emits, and errors.
+- `RawAction` / `dispatch` — optional Bloc-style event traceability.
+- `RawScopeProvider`, `RawBuilder`, `RawSelector`, `RawAsyncBuilder`,
+  `RawListener`, `RawApp`, and `RawMessenger` — Flutter bindings.
+- `RawRouter`, `RawRoute`, `RawRoutePattern`, `RawRouterDelegate`,
+  `RawRouteInformationParser`, and `RawNav` — typed routing with dynamic
+  `/:id` parameters, optional trailing `:id?`, `*` wildcards, query parameters,
+  guards, redirects, deep links, back-button handling, and route-scoped stores.
+- `RawEndpointStore`, `RawPagedStore`, and `RawSessionStore` — reactive wrappers
+  around the existing `RawlyEndpoint`, `Paginator`, and `SessionManager`.
+- `package:raw_lib/client.dart` — transport-only entry point for Dart scripts
+  and servers without Flutter.
+- `doc/state.md` — architecture, loophole fixes, and usage.
+
+### Changed
+
+- The package is now Flutter-first and depends on the Flutter SDK. Tests run
+  with `flutter test` instead of `dart test`.
+- `package:raw_lib/raw_lib.dart` exports the client, state layer, router, and
+  widgets. `package:raw_lib/state.dart` is a focused app-framework entry point.
+- `package:raw_lib/testing.dart` and `package:raw_lib/io.dart` export the
+  transport-only surface so their scripts still run without Flutter.
+
+### Design notes
+
+- Same-state emits in `RawStateStore` notify by default; `RawValue` exposes
+  `equals` and `distinct: false` for control.
+- `emit` after disposal is a debug assertion and a release no-op, not a crash.
+- Conditional reads are re-tracked on every `RawBuilder` build.
+- Navigation requires a `BuildContext`; there is no global navigator static.
+
 ## 2.0.0
 
 Complete rewrite as a `raw_lib` v2 client SDK.

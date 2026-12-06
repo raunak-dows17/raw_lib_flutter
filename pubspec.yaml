@@ -1,9 +1,9 @@
 name: raw_lib
 description: >-
-  Flutter and Dart client SDK for raw_lib (Rawly) backends and any REST API.
-  Typed intents and endpoints, session and token refresh, pagination, uploads,
-  retries, caching, and one error model for every transport.
-version: 2.0.0
+  Flutter client SDK for raw_lib (Rawly) backends and any REST API. Typed
+  intents and endpoints, sessions, pagination, uploads, retries, caching, one
+  error model, plus a reactive store, dependency injection, and typed router.
+version: 2.1.0
 repository: https://github.com/raunak-dows17/raw_lib_flutter
 issue_tracker: https://github.com/raunak-dows17/raw_lib_flutter/issues
 
@@ -13,14 +13,23 @@ topics:
   - client
   - rawly
   - raw-lib
+  - state-management
+  - dependency-injection
+  - router
 
 environment:
   sdk: ^3.5.0
+  flutter: '>=3.24.0'
 
 dependencies:
   dio: ^5.7.0
+  flutter:
+    sdk: flutter
   meta: ^1.15.0
 
 dev_dependencies:
-  lints: ^5.0.0
+  fake_async: ^1.3.0
+  flutter_lints: ^5.0.0
+  flutter_test:
+    sdk: flutter
   test: ^1.26.0

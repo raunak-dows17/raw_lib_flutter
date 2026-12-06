@@ -93,3 +93,109 @@ final stories = await client.rest.getJson(
   `flutter_secure_storage` (snippet in the README).
 - Uploads accept bytes; `package:raw_lib/io.dart` keeps `File` ergonomics on
   non-web platforms.
+
+## From GetX
+
+| GetX | raw_lib |
+|---|---|
+| `GetxController` | `RawStore` |
+| `0.obs` | `0.obs` (same spelling) or `RawValue(0)` |
+| `Obx(() => ...)` | `RawBuilder(builder: ...)` |
+| `GetBuilder` / `update()` | `RawStateStore<S>` / `RawValue` |
+| `Get.put(x)` | `scope.put(x)` |
+| `Get.lazyPut(() => x)` | `scope.putLazy((_) => x)` |
+| `Get.find<T>()` | `scope.read<T>()` |
+| `Get.delete<T>()` | `scope.remove<T>()` |
+| `ever`, `once`, `debounce`, `interval` | `store.ever`, `store.once`, `store.debounce`, `store.interval` |
+| `Bindings` | `RawScopeProvider(create: ...)` or `RawRoute.bind` |
+| `Get.to(...)` | `RawNav.of(context).push(...)` |
+| `Get.snackbar(...)` | `scope.read<RawMessenger>().showSnackBar(...)` |
+
+GetX code:
+
+```dart
+class CounterController extends GetxController {
+  final count = 0.obs;
+  void increment() => count++;
+}
+```
+
+raw_lib code:
+
+```dart
+class CounterStore extends RawStore {
+  final count = 0.obs;
+  void increment() => count.update((value) => value + 1);
+}
+```
+
+The difference is ownership: `scope.read<CounterStore>()` is resolved through the
+nearest scope, and the scope disposes the store. There is no global map and no
+`Get.reset()` in tests.
+
+## From Bloc
+
+| Bloc | raw_lib |
+|---|---|
+| `Cubit<S>` | `RawStateStore<S>` |
+| `emit(state)` | `emit(state)` (guarded) |
+| `BlocProvider` | `RawScopeProvider` |
+| `BlocBuilder` | `RawBuilder` |
+| `BlocSelector` | `RawSelector` |
+| `BlocListener` | `RawListener` |
+| `BlocObserver` | `RawObserver` |
+| `blocTest` | `RawScope.test` + `RawRecorder` + `expect` |
+| `on<Event>` + transformers | `RawCommandMode.restartable/sequential/droppable` |
+| `RepositoryProvider` | `scope.put(repository)` |
+
+Bloc code:
+
+```dart
+class StoriesCubit extends Cubit<StoriesState> {
+  StoriesCubit(this.repo) : super(const StoriesLoading());
+
+  Future<void> load() async {
+    final data = await repo.fetch();
+    if (isClosed) return;
+    emit(StoriesLoaded(data));
+  }
+}
+```
+
+raw_lib code:
+
+```dart
+class StoriesStore extends RawStore {
+  StoriesStore(this.client);
+
+  final RawLibClient client;
+  final state = RawAsyncValue<StoryPage>();
+
+  late final load = command<StoryPage>(state: state);
+
+  Future<void> fetch() {
+    return load.runWith((token) async {
+      final result = await client.rawly.call(
+        storiesList,
+        cancelToken: token.toLibCancelToken(),
+      );
+      return result.unwrap();
+    });
+  }
+}
+```
+
+The command checks disposal and stale runs automatically, so the `isClosed` guard
+is no longer needed. If a screen truly needs sealed states, use
+`RawStateStore<S>`; equal emits are not silently deduped by default.
+
+## Notes for both migrations
+
+- Store ownership is explicit. A scope disposes the stores it created; a route
+  scope disposes its feature stores on pop.
+- Reactive reads are tracked during `RawBuilder`, `RawComputed`, and
+  `RawEffect`. Reading outside a tracked computation does not subscribe.
+- Navigation is context-bound. Use `RawMessenger` for service-level snackbars
+  and dialogs instead of a global navigator.
+- The package is Flutter-first in 2.1. `package:raw_lib/client.dart` remains the
+  Flutter-free transport entry point for scripts and servers.

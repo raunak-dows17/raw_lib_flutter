@@ -11,32 +11,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dart-lang/setup-dart@v1
+      - uses: subosito/flutter-action@v2
         with:
-          sdk: stable
-      - run: dart pub get
-      - run: dart analyze --fatal-infos
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze --fatal-infos
       - run: dart format --output=none --set-exit-if-changed .
-      - run: dart test
+      - run: flutter test
 
-  platform-checks:
-    name: Platform compile checks
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dart-lang/setup-dart@v1
-        with:
-          sdk: stable
-      - run: dart pub get
-      - name: Web (JavaScript)
-        run: dart compile js example/quickstart.dart -o /tmp/quickstart.js
-      - name: Desktop (native)
-        run: dart compile exe example/io_upload.dart -o /tmp/io_upload
-      - name: Run the offline example
-        run: dart run example/quickstart.dart
-
-  flutter-compat:
-    name: Flutter compatibility
+  script-checks:
+    name: Transport-only script checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,5 +28,20 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
-      - run: flutter analyze
-      - run: flutter test
+      - name: Web (JavaScript)
+        run: dart compile js example/quickstart.dart -o /tmp/quickstart.js
+      - name: Desktop (native)
+        run: dart compile exe example/io_upload.dart -o /tmp/io_upload
+      - name: Run the offline tour
+        run: dart run example/quickstart.dart
+
+  publish-dry-run:
+    name: Publish dry run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter pub publish --dry-run

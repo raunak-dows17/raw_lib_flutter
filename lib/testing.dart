@@ -13,11 +13,11 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:raw_lib/raw_lib.dart';
+import 'package:raw_lib/client.dart';
 
 export 'package:dio/dio.dart'
     show DioException, DioExceptionType, RequestOptions, ResponseBody;
-export 'package:raw_lib/raw_lib.dart';
+export 'package:raw_lib/client.dart';
 
 /// One request captured by [MockHttpAdapter].
 class MockRequest {

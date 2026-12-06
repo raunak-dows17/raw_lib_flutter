@@ -1,3 +1,5 @@
+// ignore_for_file: avoid_print
+
 // File uploads on non-web platforms.
 //
 //   dart compile exe example/io_upload.dart
