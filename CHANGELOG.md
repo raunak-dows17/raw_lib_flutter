@@ -35,6 +35,8 @@ commands, and typed router in the same package.
 - `package:raw_lib/client.dart` — transport-only entry point for Dart scripts
   and servers without Flutter.
 - `doc/state.md` — architecture, loophole fixes, and usage.
+- CI/CD: tag-triggered pub.dev publishing with OIDC, GitHub releases,
+  Dependabot, and a manual `workflow_dispatch` packaging test.
 
 ### Changed
 

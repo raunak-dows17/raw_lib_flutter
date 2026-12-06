@@ -1,0 +1,92 @@
+name: Publish to pub.dev
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Check formatting
+        run: dart format --output=none --set-exit-if-changed .
+
+      - name: Analyze
+        run: flutter analyze --fatal-infos
+
+      - name: Test
+        run: flutter test
+
+      - name: Verify tag matches pubspec version
+        if: github.event_name == 'push'
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(awk '/^version:/ {print $2; exit}' pubspec.yaml)"
+          if [ "$tag" != "$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match pubspec version $version."
+            exit 1
+          fi
+          echo "Publishing version $version from tag $GITHUB_REF_NAME."
+
+      - name: Check CHANGELOG mentions the version
+        if: github.event_name == 'push'
+        run: |
+          version="$(awk '/^version:/ {print $2; exit}' pubspec.yaml)"
+          if ! grep -q "## $version" CHANGELOG.md; then
+            echo "::warning::CHANGELOG.md has no '## $version' section."
+          fi
+
+      - name: Publish dry run
+        run: flutter pub publish --dry-run
+
+  publish:
+    name: Publish
+    needs: [verify]
+    permissions:
+      contents: read
+      id-token: write # Required for OIDC authentication with pub.dev.
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1
+    with:
+      environment: pub.dev
+      use-flutter: true
+      test-run: ${{ github.event_name == 'workflow_dispatch' }}
+
+  release:
+    name: Create GitHub release
+    needs: [publish]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create release if it does not exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} already exists."
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi

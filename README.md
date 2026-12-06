@@ -1,5 +1,8 @@
 # raw_lib
 
+[![CI](https://github.com/raunak-dows17/raw_lib_flutter/actions/workflows/ci.yml/badge.svg)](https://github.com/raunak-dows17/raw_lib_flutter/actions/workflows/ci.yml)
+[![Publish](https://github.com/raunak-dows17/raw_lib_flutter/actions/workflows/publish.yml/badge.svg)](https://github.com/raunak-dows17/raw_lib_flutter/actions/workflows/publish.yml)
+
 A Flutter **client SDK** and small app framework for
 [`raw_lib`](https://github.com/raunak-dows17/raw_lib) Node backends — and for any
 REST API that is not.
@@ -72,6 +75,8 @@ dart run example/quickstart.dart
 - [Platform support](#platform-support)
 - [Testing](#testing)
 - [Migrating from 1.x, GetX, or Bloc](#migrating-from-1x-getx-or-bloc)
+- [State framework in depth](doc/state.md)
+- [Releasing and auto-publishing](doc/releasing.md)
 
 ---
 
