@@ -8,13 +8,10 @@ repository: https://github.com/raunak-dows17/raw_lib_flutter
 issue_tracker: https://github.com/raunak-dows17/raw_lib_flutter/issues
 
 topics:
+  - flutter
   - http
-  - rest
-  - client
   - rawly
-  - raw-lib
   - state-management
-  - dependency-injection
   - router
 
 environment:
