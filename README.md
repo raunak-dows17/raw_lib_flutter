@@ -72,6 +72,7 @@ dart run example/quickstart.dart
 - [Async commands](#async-commands)
 - [Typed routing](#typed-routing)
 - [Widgets and app bootstrap](#widgets-and-app-bootstrap)
+- [Rawly transports and notifications](#rawly-transports-and-notifications)
 - [Platform support](#platform-support)
 - [Testing](#testing)
 - [Migrating from 1.x, GetX, or Bloc](#migrating-from-1x-getx-or-bloc)
@@ -580,6 +581,60 @@ Services can show snackbars and dialogs without a global navigator static:
 final messenger = scope.read<RawMessenger>();
 messenger.showSnackBar(const SnackBar(content: Text('Saved')));
 ```
+
+## Rawly transports and notifications
+
+The HTTP client remains in `raw_lib.dart`; live transports are in `rawly.dart`:
+
+```dart
+import 'package:raw_lib/rawly.dart';
+
+final socket = RawSocketClient(
+  config: RawSocketConfig(
+    url: Uri.parse('wss://api.example.com/rawly'),
+    heartbeatInterval: const Duration(seconds: 20),
+    ticket: () async => session.ticket(),
+  ),
+);
+
+await socket.connect();
+final snapshot = await socket.query(<Intent>[Intent.read('User:me')]);
+
+for await (final event in socket.subscribe(<Intent>[
+  Intent.stream('Orders:watch'),
+])) {
+  print(event.data);
+}
+```
+
+- WebSocket works on Android, iOS, web, macOS, Windows, and Linux through
+  `web_socket_channel`.
+- Requests correlate by id; streams resubscribe after reconnect; heartbeats close stale
+  connections.
+- `RawSseClient` covers SSE and notification replay with the same wire events.
+
+Notifications use the same socket or SSE transports:
+
+```dart
+import 'package:raw_lib/notifications.dart';
+
+final center = RawNotificationCenter(
+  transport: RawSocketNotificationTransport(
+    client: socket,
+    channels: const <String>['user:42'],
+    ownsClient: true,
+  ),
+  store: MemoryNotificationStore(),
+);
+
+await center.connect();
+center.unreadCount.value;
+```
+
+`RawNotificationCenter` dedupes, sorts, persists through a `RawNotificationStore`, marks read and
+acknowledges, and can call a `RawLocalNotificationPresenter` for OS notifications. Webhooks are
+server-to-server; the Flutter app consumes WebSocket/SSE pushes and uses APNs/FCM for background
+delivery.
 
 ## Platform support
 

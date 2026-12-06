@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.2.0
+
+Rawly transports, live sockets, and notification management.
+
+### Added
+
+- **Rawly wire protocol** (`rawly.dart`, `src/rawly/protocol.dart`): versioned requests,
+  responses, stream events, notification subscriptions, and correlation ids.
+- **`RawSocketClient`** (`src/rawly/socket_client.dart`): WebSocket client with request/response
+  correlation, stream subscriptions, heartbeat, reconnect with jittered backoff, ticket auth,
+  resubscribe after reconnect, and a `MemoryRawSocketConnection` for tests.
+- **`RawSseClient`** (`src/rawly/sse_client.dart`): Dio-based SSE client for stream and
+  notification subscriptions.
+- **Notification management** (`notifications.dart`): `RawNotification`, `RawNotificationCenter`,
+  `RawSocketNotificationTransport`, `RawSseNotificationTransport`, local notification presenter
+  interface, persistent store interface, dedupe, unread counts, read/ack, and max retention.
+- `web_socket_channel` dependency for cross-platform WebSocket support.
+
+### Changed
+
+- `raw_lib.dart` also exports the Rawly protocol, socket client, SSE client, and notifications.
+- `rawly.dart` and `notifications.dart` are focused entry points.
+
 ## 2.1.0
 
 The app framework: a GetX-simple, Bloc-safe state layer, DI container, async
