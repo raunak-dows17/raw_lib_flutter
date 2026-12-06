@@ -359,31 +359,37 @@ class RawLibHttp {
   }
 
   RawLibException _mapDioException(DioException error) {
-    switch (error.type) {
-      case DioExceptionType.cancel:
-        return RawLibException.cancelled(
-            error.message ?? 'Request was cancelled');
-      case DioExceptionType.connectionTimeout:
-      case DioExceptionType.sendTimeout:
-      case DioExceptionType.receiveTimeout:
-        return RawLibException.timeout(
-          error.message ?? 'Request timed out',
-          cause: error.error,
-        );
-      case DioExceptionType.connectionError:
-      case DioExceptionType.badCertificate:
-        return RawLibException.network(
-          error.message ?? 'Network error',
-          cause: error.error,
-        );
-      case DioExceptionType.badResponse:
-        return _fromBadResponse(error.response);
-      case DioExceptionType.unknown:
-        return RawLibException.network(
-          error.message ?? 'Request failed',
-          cause: error.error,
-        );
+    // Use comparisons instead of an exhaustive switch: Dio adds enum values in
+    // minor releases, and a switch would then fail to compile for older
+    // versions in the supported range.
+    final type = error.type;
+    if (type == DioExceptionType.cancel) {
+      return RawLibException.cancelled(
+        error.message ?? 'Request was cancelled',
+      );
     }
+    if (type == DioExceptionType.connectionTimeout ||
+        type == DioExceptionType.sendTimeout ||
+        type == DioExceptionType.receiveTimeout) {
+      return RawLibException.timeout(
+        error.message ?? 'Request timed out',
+        cause: error.error,
+      );
+    }
+    if (type == DioExceptionType.connectionError ||
+        type == DioExceptionType.badCertificate) {
+      return RawLibException.network(
+        error.message ?? 'Network error',
+        cause: error.error,
+      );
+    }
+    if (type == DioExceptionType.badResponse) {
+      return _fromBadResponse(error.response);
+    }
+    return RawLibException.network(
+      error.message ?? 'Request failed',
+      cause: error.error,
+    );
   }
 
   RawLibException _fromBadResponse(Response<dynamic>? response) {
