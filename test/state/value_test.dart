@@ -107,11 +107,11 @@ void main() {
     test('batches notifications per value', () {
       final first = RawValue(0);
       final second = RawValue(0);
-      var firstChanges = 0;
-      var secondChanges = 0;
+      final firstSeen = <int>[];
+      final secondSeen = <int>[];
 
-      first.listen((_) => firstChanges++);
-      second.listen((_) => secondChanges++);
+      first.listen(firstSeen.add);
+      second.listen(secondSeen.add);
 
       RawTransaction.run(() {
         first.value = 1;
@@ -119,8 +119,8 @@ void main() {
         second.value = 1;
       });
 
-      expect(firstChanges, 1);
-      expect(secondChanges, 1);
+      expect(firstSeen, <int>[2]);
+      expect(secondSeen, <int>[1]);
       expect(first.value, 2);
       expect(second.value, 1);
     });

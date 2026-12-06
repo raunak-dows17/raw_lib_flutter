@@ -85,7 +85,7 @@ class RawComputed<T> extends RawNotifier<T> {
       _dirty = false;
 
       if (wasInitialized && (changed || !_distinct)) {
-        RawTransaction.schedule(this, () => notifyListeners(next));
+        RawTransaction.schedule(this, () => notifyListeners(_value as T));
       }
     } finally {
       setRawTrackingContext(previousContext);

@@ -51,7 +51,7 @@ class RawValue<T> extends RawNotifier<T> {
   set value(T next) {
     if (_distinct && _equals(_value, next)) return;
     _value = next;
-    RawTransaction.schedule(this, () => notifyListeners(next));
+    RawTransaction.schedule(this, () => notifyListeners(_value));
   }
 
   /// Replaces the value with the result of [update].
