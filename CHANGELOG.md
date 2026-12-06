@@ -10,18 +10,26 @@ Rawly transports, live sockets, and notification management.
   responses, stream events, notification subscriptions, and correlation ids.
 - **`RawSocketClient`** (`src/rawly/socket_client.dart`): WebSocket client with request/response
   correlation, stream subscriptions, heartbeat, reconnect with jittered backoff, ticket auth,
-  resubscribe after reconnect, and a `MemoryRawSocketConnection` for tests.
+  `hello` authentication, resubscribe after reconnect, bounded in-flight requests (`maxQueue`),
+  bounded paused-stream buffering (`maxBufferedEvents`), and a `MemoryRawSocketConnection` for
+  tests.
+- **`RawTcpClient`** (`src/rawly/tcp_client.dart`): the same client over raw TCP or TLS, with
+  NDJSON or length-prefixed framing, frame-size limits, certificate verification by default, and a
+  `rawly_io.dart` entry point for `dart:io` platforms.
 - **`RawSseClient`** (`src/rawly/sse_client.dart`): Dio-based SSE client for stream and
   notification subscriptions.
 - **Notification management** (`notifications.dart`): `RawNotification`, `RawNotificationCenter`,
   `RawSocketNotificationTransport`, `RawSseNotificationTransport`, local notification presenter
-  interface, persistent store interface, dedupe, unread counts, read/ack, and max retention.
+  interface, persistent store interface, dedupe, unread counts, read/ack, max retention, and
+  cursor resume from the newest persisted notification.
 - `web_socket_channel` dependency for cross-platform WebSocket support.
 
 ### Changed
 
 - `raw_lib.dart` also exports the Rawly protocol, socket client, SSE client, and notifications.
-- `rawly.dart` and `notifications.dart` are focused entry points.
+- `rawly.dart` and `notifications.dart` are focused entry points; `rawly_io.dart` adds TCP/TLS.
+- `RawNotificationTransport.connect` accepts the resume cursor, and notification subscriptions
+  resubscribe after a reconnect from the last received cursor.
 
 ## 2.1.0
 

@@ -11,7 +11,11 @@ abstract interface class RawNotificationTransport {
   Stream<RawNotification> get notifications;
 
   /// Starts the transport.
-  Future<void> connect();
+  ///
+  /// [cursor] is the newest notification the center already has. Transports
+  /// that support replay resume after it so a reconnect does not re-download
+  /// the whole inbox.
+  Future<void> connect({String? cursor});
 
   /// Acknowledges read notification ids.
   Future<void> ack(List<String> ids);
@@ -26,15 +30,9 @@ class RawSocketNotificationTransport implements RawNotificationTransport {
   RawSocketNotificationTransport({
     required this.client,
     required this.channels,
-    this.cursor,
+    String? cursor,
     this.ownsClient = false,
-  }) {
-    _stream = client
-        .subscribeNotifications(channels, cursor: cursor)
-        .where((event) => event.isNext)
-        .map(_toNotification)
-        .where((notification) => notification.id.isNotEmpty);
-  }
+  }) : _cursor = cursor;
 
   /// The socket client.
   final RawSocketClient client;
@@ -42,19 +40,31 @@ class RawSocketNotificationTransport implements RawNotificationTransport {
   /// Channels to subscribe to.
   final List<String> channels;
 
-  /// Replay cursor.
-  final String? cursor;
-
   /// Whether [close] also disposes [client].
   final bool ownsClient;
 
-  late final Stream<RawNotification> _stream;
+  String? _cursor;
+  Stream<RawNotification>? _stream;
 
   @override
-  Stream<RawNotification> get notifications => _stream;
+  Stream<RawNotification> get notifications => _stream ??= _open();
+
+  Stream<RawNotification> _open() {
+    return client
+        .subscribeNotifications(channels, cursor: _cursor)
+        .where((event) => event.isNext)
+        .map(notificationFromEvent)
+        .where((notification) => notification.id.isNotEmpty);
+  }
 
   @override
-  Future<void> connect() => client.connect();
+  Future<void> connect({String? cursor}) async {
+    if (cursor != null) _cursor = cursor;
+    // Open the subscription before connecting so an already-open socket does
+    // not miss the first events. Stream events queue until the center listens.
+    _stream ??= _open();
+    await client.connect();
+  }
 
   @override
   Future<void> ack(List<String> ids) => client.ack(ids);
@@ -62,10 +72,6 @@ class RawSocketNotificationTransport implements RawNotificationTransport {
   @override
   Future<void> close() async {
     if (ownsClient) await client.dispose();
-  }
-
-  RawNotification _toNotification(RawlyStreamEvent event) {
-    return notificationFromEvent(event);
   }
 }
 
@@ -78,8 +84,9 @@ class RawSseNotificationTransport implements RawNotificationTransport {
   RawSseNotificationTransport({
     required this.client,
     required this.channels,
+    String? cursor,
     this.ackHandler,
-  });
+  }) : _cursor = cursor;
 
   /// SSE client.
   final RawSseClient client;
@@ -90,17 +97,24 @@ class RawSseNotificationTransport implements RawNotificationTransport {
   /// Optional acknowledgement handler.
   final Future<void> Function(List<String> ids)? ackHandler;
 
-  late final Stream<RawNotification> _stream = client
-      .subscribeNotifications(channels)
-      .where((event) => event.isNext)
-      .map(notificationFromEvent)
-      .where((notification) => notification.id.isNotEmpty);
+  String? _cursor;
+  Stream<RawNotification>? _stream;
 
   @override
-  Stream<RawNotification> get notifications => _stream;
+  Stream<RawNotification> get notifications => _stream ??= _open();
+
+  Stream<RawNotification> _open() {
+    return client
+        .subscribeNotifications(channels, cursor: _cursor)
+        .where((event) => event.isNext)
+        .map(notificationFromEvent)
+        .where((notification) => notification.id.isNotEmpty);
+  }
 
   @override
-  Future<void> connect() async {}
+  Future<void> connect({String? cursor}) async {
+    if (cursor != null) _cursor = cursor;
+  }
 
   @override
   Future<void> ack(List<String> ids) async {

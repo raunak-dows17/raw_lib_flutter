@@ -7,6 +7,7 @@ class FakeNotificationTransport implements RawNotificationTransport {
   final StreamController<RawNotification> _controller =
       StreamController<RawNotification>.broadcast();
   final List<String> acked = <String>[];
+  String? lastCursor;
   bool connected = false;
   bool closed = false;
 
@@ -14,7 +15,8 @@ class FakeNotificationTransport implements RawNotificationTransport {
   Stream<RawNotification> get notifications => _controller.stream;
 
   @override
-  Future<void> connect() async {
+  Future<void> connect({String? cursor}) async {
+    lastCursor = cursor;
     connected = true;
   }
 
@@ -101,6 +103,7 @@ void main() {
     expect(
         center.notifications.value.map((item) => item.id), <String>['saved']);
     expect(center.unreadCount.value, 1);
+    expect(transport.lastCursor, '0005');
 
     await center.clear();
     expect(center.notifications.value, isEmpty);

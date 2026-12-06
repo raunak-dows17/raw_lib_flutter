@@ -34,10 +34,13 @@ class RawSocketConfig {
     this.maxReconnectDelay = const Duration(seconds: 30),
     this.maxReconnectAttempts = 8,
     this.maxQueue = 100,
+    this.maxBufferedEvents = 1000,
     this.ticket,
+    this.auth,
   });
 
-  /// WebSocket URL (`ws://` or `wss://`).
+  /// WebSocket URL (`ws://` or `wss://`), or a `tcp://` / `tls://` URL when
+  /// using [RawTcpClient].
   final Uri url;
 
   /// Connection timeout.
@@ -58,11 +61,28 @@ class RawSocketConfig {
   /// Maximum reconnect attempts before subscriptions fail. Use `0` for unlimited.
   final int maxReconnectAttempts;
 
-  /// Maximum number of queued requests while reconnecting.
+  /// Maximum number of in-flight requests. New requests fail with
+  /// `RATE_LIMITED` once this is reached, which bounds memory when a screen
+  /// sends bursts while the connection is slow.
   final int maxQueue;
 
-  /// Returns a short-lived ticket to append to the WebSocket URL.
+  /// Maximum events buffered for one paused stream subscription. A consumer
+  /// that stops reading past this point is disconnected with an error instead
+  /// of growing the client heap without bound.
+  final int maxBufferedEvents;
+
+  /// Returns a short-lived ticket to append to WebSocket and SSE URLs.
   final Future<String?> Function()? ticket;
+
+  /// Authentication payload sent in a `hello` frame after connecting.
+  ///
+  /// WebSocket servers can also authenticate from headers or a ticket. Raw
+  /// TCP/TLS has no headers, so this is the portable path:
+  ///
+  /// ```dart
+  /// auth: () async => {'accessToken': await session.accessToken()},
+  /// ```
+  final FutureOr<Json> Function()? auth;
 }
 
 /// A message channel used by [RawSocketClient].
@@ -165,6 +185,8 @@ class RawSocketClient {
   Timer? _reconnectTimer;
   DateTime _lastPong = DateTime.now();
   int _reconnectAttempt = 0;
+  int _activeRequests = 0;
+  String? _identity;
   bool _manualClose = false;
   bool _disposed = false;
 
@@ -176,6 +198,12 @@ class RawSocketClient {
 
   /// True while the socket is open.
   bool get isConnected => _state.value == RawSocketState.connected;
+
+  /// Identity acknowledged by the server's `hello` response.
+  ///
+  /// It is `null` when no [RawSocketConfig.auth] payload was sent, and
+  /// `anonymous` when the server accepted an unauthenticated handshake.
+  String? get identity => _identity;
 
   /// Connects, sharing an in-flight connection attempt.
   Future<void> connect() {
@@ -225,10 +253,24 @@ class RawSocketClient {
       _lastPong = DateTime.now();
       _startHeartbeat();
       _setState(RawSocketState.connected);
+
+      final authenticate = config.auth;
+      if (authenticate != null) {
+        final payload = await authenticate();
+        final response = await _sendRequest(RawlyWireRequest.hello(payload));
+        _identity = response.ack;
+      }
+
       _reconnectAttempt = 0;
       completer.complete();
       await _resubscribeAll();
     } catch (error, stackTrace) {
+      _heartbeat?.cancel();
+      _heartbeat = null;
+      await _messageSubscription?.cancel();
+      _messageSubscription = null;
+      await _connection?.close(1001, 'connection failed');
+      _connection = null;
       if (!completer.isCompleted) {
         completer.completeError(
           _asRawLibException(error, stackTrace),
@@ -286,7 +328,7 @@ class RawSocketClient {
     return _openSubscription(
       intents: intents,
       channels: null,
-      requestFactory: (id) => RawlyWireRequest.subscribeIntents(
+      requestFactory: (id, _) => RawlyWireRequest.subscribeIntents(
         intents,
         id: id,
         subscriptionId: id,
@@ -303,11 +345,12 @@ class RawSocketClient {
       intents: null,
       channels: channels,
       cursor: cursor,
-      requestFactory: (id) => RawlyWireRequest.subscribeNotifications(
+      requestFactory: (id, resumeCursor) =>
+          RawlyWireRequest.subscribeNotifications(
         channels,
         id: id,
         subscriptionId: id,
-        cursor: cursor,
+        cursor: resumeCursor ?? cursor,
       ),
     );
   }
@@ -322,7 +365,7 @@ class RawSocketClient {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
-    for (final subscription in _subscriptions.values) {
+    for (final subscription in _subscriptions.values.toList()) {
       await subscription.controller.close();
     }
     _subscriptions.clear();
@@ -334,7 +377,8 @@ class RawSocketClient {
   Stream<RawlyStreamEvent> _openSubscription({
     required List<Intent>? intents,
     required List<String>? channels,
-    required RawlyWireRequest Function(String id) requestFactory,
+    required RawlyWireRequest Function(String id, String? cursor)
+        requestFactory,
     String? cursor,
   }) {
     final id = generateUuidV4();
@@ -355,16 +399,37 @@ class RawSocketClient {
     _subscriptions.remove(id);
     if (!isConnected) return;
     try {
-      await _request(RawlyWireRequest.unsubscribe(id));
+      // Cleanup must still reach the server when the request queue is full.
+      await _request(
+        RawlyWireRequest.unsubscribe(id),
+        bypassQueue: true,
+      );
     } catch (_) {
       // The connection may already be gone.
     }
   }
 
+  Future<void> _dropSlowSubscription(_SocketSubscription subscription) async {
+    _subscriptions.remove(subscription.id);
+    unawaited(_unsubscribe(subscription.id));
+    if (!subscription.controller.isClosed) {
+      subscription.controller.addError(
+        RawLibException(
+          code: 'RATE_LIMITED',
+          message: 'Rawly subscription buffered more than '
+              '${config.maxBufferedEvents} events while paused',
+        ),
+      );
+      await subscription.controller.close();
+    }
+  }
+
   Future<void> _startSubscription(_SocketSubscription subscription) async {
     try {
-      final request = subscription.requestFactory(subscription.id);
+      final request =
+          subscription.requestFactory(subscription.id, subscription.cursor);
       await _request(request);
+      subscription.established = true;
     } catch (error, stackTrace) {
       final exception = _asRawLibException(error, stackTrace);
       if (!subscription.controller.isClosed) {
@@ -378,11 +443,27 @@ class RawSocketClient {
   Future<RawlyWireResponse> _request(
     RawlyWireRequest request, {
     RawLibCancelToken? cancelToken,
+    bool bypassQueue = false,
   }) async {
     if (cancelToken?.isCancelled ?? false) {
       throw RawLibException.cancelled();
     }
-    await connect();
+    if (!bypassQueue && _activeRequests >= config.maxQueue) {
+      throw RawLibException(
+        code: 'RATE_LIMITED',
+        message: 'Rawly has ${config.maxQueue} requests in flight',
+      );
+    }
+    _activeRequests++;
+    try {
+      await connect();
+      return await _sendRequest(request);
+    } finally {
+      _activeRequests--;
+    }
+  }
+
+  Future<RawlyWireResponse> _sendRequest(RawlyWireRequest request) async {
     final connection = _connection;
     if (connection == null || !connection.isOpen) {
       throw RawLibException.network('Rawly socket is not connected');
@@ -430,6 +511,11 @@ class RawSocketClient {
   }
 
   Future<Uri> _connectionUri() async {
+    // Tickets are a URL mechanism. Raw TCP/TLS authenticates with `hello`, so
+    // appending a query string would corrupt the host:port target.
+    if (config.url.scheme != 'ws' && config.url.scheme != 'wss') {
+      return config.url;
+    }
     final ticket = await config.ticket?.call();
     if (ticket == null || ticket.isEmpty) return config.url;
     return config.url.replace(
@@ -463,6 +549,13 @@ class RawSocketClient {
         if (cursor is String) subscription.cursor = cursor;
       }
       if (!subscription.controller.isClosed) {
+        if (subscription.isPaused) {
+          subscription.bufferedWhilePaused++;
+          if (subscription.bufferedWhilePaused > config.maxBufferedEvents) {
+            unawaited(_dropSlowSubscription(subscription));
+            return;
+          }
+        }
         subscription.controller.add(event);
       }
       if (event.type == 'complete' || event.type == 'error') {
@@ -558,7 +651,11 @@ class RawSocketClient {
         _subscriptions.remove(subscription.id);
         continue;
       }
-      final request = subscription.requestFactory(subscription.id);
+      // A subscription created before the first connect is sent by
+      // _startSubscription; only replay subscriptions that were already live.
+      if (!subscription.established) continue;
+      final request =
+          subscription.requestFactory(subscription.id, subscription.cursor);
       try {
         await _request(request);
       } catch (error, stackTrace) {
@@ -606,13 +703,30 @@ class _SocketSubscription {
   final String id;
   final List<Intent>? intents;
   final List<String>? channels;
-  final RawlyWireRequest Function(String id) requestFactory;
+  final RawlyWireRequest Function(String id, String? cursor) requestFactory;
   String? cursor;
+
+  /// True once the first `subscribe` request has been acknowledged.
+  bool established = false;
+
+  /// True while the consumer has paused its stream subscription.
+  bool isPaused = false;
+
+  /// Events received while paused. It is capped by `maxBufferedEvents`.
+  int bufferedWhilePaused = 0;
+
   // The controller is closed when the subscription completes or the client is
   // disposed; cancelling the listener unsubscribes on the server.
   // ignore: close_sinks
   late final StreamController<RawlyStreamEvent> controller =
       StreamController<RawlyStreamEvent>(
+    onPause: () {
+      isPaused = true;
+    },
+    onResume: () {
+      isPaused = false;
+      bufferedWhilePaused = 0;
+    },
     onCancel: () {
       onCancel?.call();
     },

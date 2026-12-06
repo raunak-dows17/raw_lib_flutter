@@ -119,6 +119,16 @@ class RawNotificationCenter extends RawStore {
       _replace(saved);
     }
 
+    try {
+      // Resume after the newest persisted notification so a cold start does
+      // not replay the whole inbox, and a reconnect does not duplicate it.
+      await transport.connect(cursor: _resumeCursor());
+    } catch (error, stackTrace) {
+      connection.value = RawNotificationConnectionState.reconnecting;
+      observer.onError(this, error, stackTrace);
+      rethrow;
+    }
+
     _subscription = transport.notifications.listen(
       _onNotification,
       onError: (Object error, StackTrace stackTrace) {
@@ -130,14 +140,18 @@ class RawNotificationCenter extends RawStore {
       },
     );
 
-    try {
-      await transport.connect();
-      connection.value = RawNotificationConnectionState.connected;
-    } catch (error, stackTrace) {
-      connection.value = RawNotificationConnectionState.reconnecting;
-      observer.onError(this, error, stackTrace);
-      rethrow;
+    connection.value = RawNotificationConnectionState.connected;
+  }
+
+  String? _resumeCursor() {
+    RawNotification? latest;
+    for (final notification in notifications.value) {
+      if (notification.cursor.isEmpty) continue;
+      if (latest == null || notification.createdAt.isAfter(latest.createdAt)) {
+        latest = notification;
+      }
     }
+    return latest?.cursor;
   }
 
   /// Marks notifications as read and acknowledges them.

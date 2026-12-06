@@ -118,6 +118,15 @@ class RawlyWireRequest {
     this.event,
   });
 
+  /// An authentication handshake used by raw TCP/TLS transports.
+  factory RawlyWireRequest.hello(Json auth, {String? id}) {
+    return RawlyWireRequest(
+      id: id,
+      op: RawlyWireOp.hello,
+      auth: auth,
+    );
+  }
+
   /// A query request.
   factory RawlyWireRequest.query(List<Intent> intents, {String? id}) {
     return RawlyWireRequest(id: id, op: RawlyWireOp.query, intents: intents);

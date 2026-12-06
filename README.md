@@ -612,8 +612,33 @@ for await (final event in socket.subscribe(<Intent>[
 - Requests correlate by id; streams resubscribe after reconnect; heartbeats close stale
   connections.
 - `RawSseClient` covers SSE and notification replay with the same wire events.
+- In-flight requests are capped by `maxQueue`. A paused stream that buffers more than
+  `maxBufferedEvents` is unsubscribed with `RATE_LIMITED` instead of growing the heap.
+- `auth` sends a `hello` frame after every connect, which is how raw TCP/TLS authenticates.
 
-Notifications use the same socket or SSE transports:
+On platforms with `dart:io`, `RawTcpClient` is the same client over raw TCP or TLS:
+
+```dart
+import 'package:raw_lib/rawly_io.dart';
+
+final tcp = RawTcpClient(
+  config: RawSocketConfig(
+    url: Uri.parse('tls://api.example.com:9443'),
+    auth: () async => <String, dynamic>{
+      'accessToken': await session.accessToken(),
+    },
+  ),
+  options: const RawTcpOptions(
+    framing: RawTcpFraming.lengthPrefixed,
+  ),
+);
+```
+
+Both `ndjson` and `length-prefixed` framing are supported and must match the server. TLS
+verification is on by default; `allowInsecureTls` exists for local development only. Web
+apps cannot open raw sockets, so use WebSocket or SSE there.
+
+Notifications use the same socket, SSE, or TCP transport:
 
 ```dart
 import 'package:raw_lib/notifications.dart';
@@ -632,23 +657,25 @@ center.unreadCount.value;
 ```
 
 `RawNotificationCenter` dedupes, sorts, persists through a `RawNotificationStore`, marks read and
-acknowledges, and can call a `RawLocalNotificationPresenter` for OS notifications. Webhooks are
-server-to-server; the Flutter app consumes WebSocket/SSE pushes and uses APNs/FCM for background
-delivery.
+acknowledges, and can call a `RawLocalNotificationPresenter` for OS notifications. On connect it
+resumes replay from the newest persisted cursor, so reconnects do not duplicate the inbox. Webhooks
+are server-to-server; the Flutter app consumes WebSocket/SSE/TCP pushes and uses APNs/FCM for
+background delivery.
 
 ## Platform support
 
-| Platform | HTTP | Uploads | Auth |
-|---|---|---|---|
-| Android / iOS | Dio IO adapter | bytes, or `io.dart` `File` | bearer + secure storage |
-| Web | Dio browser adapter | bytes | bearer, or cookies with `withCredentials` |
-| macOS / Windows / Linux | Dio IO adapter | bytes, or `io.dart` `File` | bearer |
+| Platform | HTTP | Uploads | Live transports | Auth |
+|---|---|---|---|---|
+| Android / iOS | Dio IO adapter | bytes, or `io.dart` `File` | WebSocket, SSE, TCP/TLS | bearer + secure storage |
+| Web | Dio browser adapter | bytes | WebSocket, SSE | bearer, or cookies with `withCredentials` |
+| macOS / Windows / Linux | Dio IO adapter | bytes, or `io.dart` `File` | WebSocket, SSE, TCP/TLS | bearer |
 
 No platform plugins are required. The package itself is Flutter-first (it
 depends on the Flutter SDK for `RawApp` and the widgets), but the transport
 entry point `package:raw_lib/client.dart` imports neither Flutter nor
 `dart:io`. That is why `example/quickstart.dart` still runs with
-`dart run`, and `package:raw_lib/io.dart` remains the only `dart:io` surface.
+`dart run`. `package:raw_lib/io.dart` and `package:raw_lib/rawly_io.dart` are
+the `dart:io` surfaces; import them only on mobile and desktop.
 
 Tests run with `flutter test`.
 
