@@ -101,4 +101,6 @@ export 'src/state/tracker.dart';
 export 'src/state/transaction.dart';
 export 'src/state/value.dart';
 export 'src/state/worker.dart';
+export 'src/storage/core.dart';
+export 'src/storage/memory.dart';
 export 'src/utils/uuid.dart';

@@ -30,10 +30,16 @@ jobs:
       - run: flutter pub get
       - name: Web (JavaScript)
         run: dart compile js example/quickstart.dart -o /tmp/quickstart.js
+      - name: Storage on the web
+        run: dart compile js example/storage_memory.dart -o /tmp/storage.js
+      - name: Encrypted web storage
+        run: dart compile js example/storage_web.dart -o /tmp/storage_web.js
       - name: Desktop (native)
         run: dart compile exe example/io_upload.dart -o /tmp/io_upload
       - name: Run the offline tour
         run: dart run example/quickstart.dart
+      - name: Run the storage tour
+        run: dart run example/storage_memory.dart
 
   publish-dry-run:
     name: Publish dry run

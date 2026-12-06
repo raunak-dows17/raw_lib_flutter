@@ -1,10 +1,9 @@
 name: raw_lib
 description: >-
-  Flutter client SDK for raw_lib (Rawly) backends and any REST API. Typed
-  intents and endpoints, live WebSocket/SSE/TCP streams, notifications,
-  sessions, pagination, uploads, retries, caching, one error model, plus a
-  reactive store, dependency injection, and typed router.
-version: 2.2.0
+  Flutter client for Rawly and REST APIs: typed intents, live WebSocket,
+  SSE and TCP streams, notifications, sessions, uploads, caching, reactive
+  state, and routing.
+version: 2.3.0
 repository: https://github.com/raunak-dows17/raw_lib_flutter
 issue_tracker: https://github.com/raunak-dows17/raw_lib_flutter/issues
 
@@ -20,10 +19,13 @@ environment:
   flutter: '>=3.24.0'
 
 dependencies:
+  cryptography: ^2.9.0
   dio: ^5.7.0
   flutter:
     sdk: flutter
+  idb_shim: ^2.11.3
   meta: ^1.15.0
+  sqlite3: ^3.9.2
   web_socket_channel: ^3.0.3
 
 dev_dependencies:

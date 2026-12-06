@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.3.0
+
+Typed, reactive document storage with memory, SQLite/SQLCipher, and encrypted
+IndexedDB backends.
+
+### Added
+
+- **Document store API** (`storage.dart`): `RawDocumentStore`, `RawCollection`,
+  `RawCodec`, `RawQuery`, `RawWhere`, `RawOrder`, `RawIndex`, `RawMigration`,
+  `RawStorageOptions`, and `RawStorageKey`.
+- **Memory backend** (`MemoryDocumentStore`): typed CRUD, nested-field filters,
+  ordering, limit/offset, unique indexes, TTL, transactions with nested
+  rollbacks, migrations, and `watch` streams.
+- **SQLite backend** (`storage_sqlite.dart`): one table per collection,
+  parameterized JSON1 queries, unique indexes, TTL, savepoint-backed nested
+  transactions, watch streams, and schema versions. Plaintext is refused unless
+  `allowPlaintext` is explicit; a key fails closed with `CIPHER_UNAVAILABLE`
+  when SQLCipher is not linked.
+- **Web backend** (`storage_web.dart`): encrypted IndexedDB with AES-256-GCM,
+  associated data binding each document to its collection and id, a key-check
+  record for wrong-key detection, buffered transactions, TTL, unique indexes,
+  migrations, and watch streams. The key is required and never persisted.
+- **Docs and examples**: `doc/storage.md`, a README storage section, and
+  `example/storage_memory.dart`.
+
+### Changed
+
+- `raw_lib.dart` exports the backend-neutral storage API and the memory
+  backend. Platform backends stay in focused entry points so web builds never
+  import `dart:io` or native SQLite.
+- `sqlite3`, `cryptography`, and `idb_shim` dependencies.
+
 ## 2.2.0
 
 Rawly transports, live sockets, and notification management.

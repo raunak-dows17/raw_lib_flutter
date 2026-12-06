@@ -73,10 +73,12 @@ dart run example/quickstart.dart
 - [Typed routing](#typed-routing)
 - [Widgets and app bootstrap](#widgets-and-app-bootstrap)
 - [Rawly transports and notifications](#rawly-transports-and-notifications)
+- [Storage](#storage)
 - [Platform support](#platform-support)
 - [Testing](#testing)
 - [Migrating from 1.x, GetX, or Bloc](#migrating-from-1x-getx-or-bloc)
 - [State framework in depth](doc/state.md)
+- [Storage in depth](doc/storage.md)
 - [Releasing and auto-publishing](doc/releasing.md)
 
 ---
@@ -662,20 +664,140 @@ resumes replay from the newest persisted cursor, so reconnects do not duplicate 
 are server-to-server; the Flutter app consumes WebSocket/SSE/TCP pushes and uses APNs/FCM for
 background delivery.
 
+## Storage
+
+Typed document storage with one API and three backends. The memory backend
+ships everywhere; SQLite/SQLCipher is native; IndexedDB is web-only and
+encrypted.
+
+```dart
+import 'package:raw_lib/storage.dart';
+
+final store = await MemoryDocumentStore.open();
+final users = store.collection<User>(
+  'users',
+  codec: RawCodec<User>(
+    encode: (user) => user.toJson(),
+    decode: User.fromJson,
+  ),
+  indexes: <RawIndex>[RawIndex(<String>['email'], unique: true)],
+  ttl: const Duration(days: 30),
+);
+
+await users.put('u1', user);              // upsert
+final one = await users.get('u1');
+final admins = await users.query(
+  RawQuery(
+    where: RawWhere.eq('role', 'admin') & RawWhere.gt('age', 18),
+    orderBy: <RawOrder>[RawOrder.desc('createdAt')],
+    limit: 20,
+  ),
+);
+await users.delete('u1');
+```
+
+Supported filters: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `inList`,
+`notInList`, `contains`, `startsWith`, `endsWith`, `isNull`, `isNotNull`,
+`exists`, `and`, `or`, `not`, with dotted paths such as `profile.city`.
+Limits are capped per collection (`maxQueryLimit`, 1000 by default) and
+documents are bounded at 1 MiB by the native and web backends.
+
+**Transactions** are atomic, support nesting, and roll back inner work without
+discarding the outer transaction:
+
+```dart
+await store.transaction((tx) async {
+  final scoped = tx.collection<User>('users');
+  await scoped.put('u1', first);
+  await scoped.put('u2', second);
+});
+```
+
+**Watch** returns the current result and re-emits after every committed change:
+
+```dart
+final subscription = users
+    .watch(RawQuery(where: RawWhere.eq('role', 'admin')))
+    .listen((documents) => print(documents.length));
+```
+
+**Migrations** run in order and record the schema version:
+
+```dart
+final store = await MemoryDocumentStore.open(
+  options: RawStorageOptions(
+    version: 2,
+    migrations: <RawMigration>[
+      RawMigration(2, (tx) async {
+        final users = tx.collection<Json>('users');
+        await users.put('seed', <String, dynamic>{'role': 'admin'});
+      }),
+    ],
+  ),
+);
+```
+
+### SQLite and SQLCipher
+
+```dart
+import 'package:raw_lib/storage_sqlite.dart';
+
+final store = await RawSqliteDocumentStore.open(
+  '$supportDir/rawly.db',
+  cipherKey: RawStorageKey.fromBase64(await secureStorage.read('db-key')!),
+);
+```
+
+Add `sqlcipher_flutter_libs` to the app to link SQLCipher (or
+`sqlite3_flutter_libs` for an explicitly plaintext development database).
+Without SQLCipher a cipher key fails closed with `CIPHER_UNAVAILABLE`; it never
+silently writes plaintext. `RawSqliteOptions(allowPlaintext: true)` is the
+explicit development override. SQL is always parameterized, field paths are
+validated, and `trusted_schema` is disabled where the SQLite build supports it.
+
+### Encrypted web storage
+
+```dart
+import 'package:raw_lib/storage_web.dart';
+
+final store = await RawWebDocumentStore.open(
+  'app',
+  key: RawStorageKey.fromBase64(await secureStorage.read('db-key')!),
+);
+```
+
+Web documents are AES-256-GCM encrypted with the collection and id bound as
+associated data, so ciphertext cannot be moved between documents. A key-check
+record detects the wrong key at open. Collection names, ids, and timestamps stay
+in plaintext because IndexedDB needs them for ordering and TTL. Field filters
+run in Dart after decryption.
+
+Keys are never written to the store. Keep them in platform secure storage, do
+not log them, and wipe the database on logout:
+
+```dart
+await users.clear();      // or iterate every collection
+```
+
+See [`doc/storage.md`](doc/storage.md) for the full contract, security model,
+and backend differences.
+
 ## Platform support
 
-| Platform | HTTP | Uploads | Live transports | Auth |
-|---|---|---|---|---|
-| Android / iOS | Dio IO adapter | bytes, or `io.dart` `File` | WebSocket, SSE, TCP/TLS | bearer + secure storage |
-| Web | Dio browser adapter | bytes | WebSocket, SSE | bearer, or cookies with `withCredentials` |
-| macOS / Windows / Linux | Dio IO adapter | bytes, or `io.dart` `File` | WebSocket, SSE, TCP/TLS | bearer |
+| Platform | HTTP | Uploads | Live transports | Storage | Auth |
+|---|---|---|---|---|---|
+| Android / iOS | Dio IO adapter | bytes, or `io.dart` `File` | WebSocket, SSE, TCP/TLS | memory, SQLite/SQLCipher | bearer + secure storage |
+| Web | Dio browser adapter | bytes | WebSocket, SSE | memory, encrypted IndexedDB | bearer, or cookies with `withCredentials` |
+| macOS / Windows / Linux | Dio IO adapter | bytes, or `io.dart` `File` | WebSocket, SSE, TCP/TLS | memory, SQLite/SQLCipher | bearer |
 
 No platform plugins are required. The package itself is Flutter-first (it
 depends on the Flutter SDK for `RawApp` and the widgets), but the transport
 entry point `package:raw_lib/client.dart` imports neither Flutter nor
 `dart:io`. That is why `example/quickstart.dart` still runs with
-`dart run`. `package:raw_lib/io.dart` and `package:raw_lib/rawly_io.dart` are
-the `dart:io` surfaces; import them only on mobile and desktop.
+`dart run`. `package:raw_lib/io.dart`, `package:raw_lib/rawly_io.dart`, and
+`package:raw_lib/storage_sqlite.dart` are the native surfaces; import them only
+on mobile and desktop. `package:raw_lib/storage_web.dart` is the only storage
+entry point that uses IndexedDB.
 
 Tests run with `flutter test`.
 

@@ -22,8 +22,6 @@ import 'package:raw_lib/client.dart';
 
 export 'package:raw_lib/client.dart';
 
-export 'src/rawly/tcp_client.dart';
-
 /// File-based uploads on top of [UploadClient].
 extension RawLibIoUpload on UploadClient {
   /// Uploads a [File] from disk.
