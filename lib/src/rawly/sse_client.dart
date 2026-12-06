@@ -17,6 +17,7 @@ class RawSseClient {
     this.headers = const <String, String>{},
     this.ticket,
     this.cancelToken,
+    this.maxBufferBytes = 1024 * 1024,
   }) : _dio = dio ?? Dio();
 
   /// Stream URL.
@@ -30,6 +31,9 @@ class RawSseClient {
 
   /// Optional cancellation token.
   final RawLibCancelToken? cancelToken;
+
+  /// Maximum bytes buffered before an SSE frame boundary.
+  final int maxBufferBytes;
 
   final Dio _dio;
 
@@ -79,6 +83,12 @@ class RawSseClient {
     await for (final chunk
         in body.stream.cast<List<int>>().transform(utf8.decoder)) {
       buffer += chunk;
+      if (buffer.length > maxBufferBytes) {
+        throw const RawLibException(
+          code: 'ADAPTER_ERROR',
+          message: 'SSE frame buffer limit exceeded',
+        );
+      }
       var boundary = buffer.indexOf('\n\n');
       while (boundary != -1) {
         final raw = buffer.substring(0, boundary);

@@ -57,7 +57,7 @@ class RawSqliteDocumentStore implements RawDocumentStore {
     this.name,
     this._options,
     this._sqlite,
-  );
+  ) : _cipherKey = _sqlite.cipherKey;
 
   /// Opens a database at [path] (`:memory:` is supported for tests).
   static Future<RawSqliteDocumentStore> open(
@@ -109,6 +109,7 @@ class RawSqliteDocumentStore implements RawDocumentStore {
   final Database _db;
   final RawStorageOptions _options;
   final RawSqliteOptions _sqlite;
+  RawStorageKey? _cipherKey;
   final Map<String, _SqliteCollectionState> _states =
       <String, _SqliteCollectionState>{};
   final StreamController<RawChange> _changes =
@@ -187,7 +188,7 @@ class RawSqliteDocumentStore implements RawDocumentStore {
   }
 
   void _configure() {
-    final key = _sqlite.cipherKey;
+    final key = _cipherKey;
     if (key != null) {
       _db.execute('PRAGMA key = "x\'${key.toHex()}\'"');
       final cipher = _db.select('PRAGMA cipher_version');
@@ -216,6 +217,11 @@ class RawSqliteDocumentStore implements RawDocumentStore {
 
     _db.execute('PRAGMA foreign_keys = ON');
     _db.execute('PRAGMA busy_timeout = 5000');
+    try {
+      _db.execute('PRAGMA secure_delete = ON');
+    } catch (_) {
+      // Older SQLite builds may not support this pragma.
+    }
     try {
       _db.execute('PRAGMA trusted_schema = OFF');
     } catch (_) {
@@ -438,6 +444,37 @@ class RawSqliteDocumentStore implements RawDocumentStore {
       }
       return removed;
     });
+  }
+
+  /// Re-encrypts the database with [newKey] using SQLCipher's `rekey`.
+  ///
+  /// It fails closed when the database was opened in plaintext or when
+  /// SQLCipher is not linked.
+  Future<void> rekey(RawStorageKey newKey) async {
+    _assertOpen();
+    if (_cipherKey == null) {
+      throw const RawStorageException(
+        'UNSUPPORTED_CAPABILITY',
+        'A plaintext SQLite database cannot be rekeyed',
+      );
+    }
+    if (_db.select('PRAGMA cipher_version').isEmpty) {
+      throw const RawStorageException(
+        'CIPHER_UNAVAILABLE',
+        'SQLCipher is not linked',
+      );
+    }
+    try {
+      _db.execute('PRAGMA rekey = "x\'${newKey.toHex()}\'"');
+      _db.select('SELECT count(*) FROM sqlite_master');
+      _cipherKey = newKey;
+    } catch (error) {
+      throw RawStorageException(
+        'ADAPTER_ERROR',
+        'Could not rekey the database',
+        cause: error,
+      );
+    }
   }
 
   @override

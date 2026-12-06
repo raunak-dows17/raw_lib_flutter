@@ -25,6 +25,20 @@ IndexedDB backends.
 - **Docs and examples**: `doc/storage.md`, a README storage section, and
   `example/storage_memory.dart`.
 
+### Security
+
+- Storage keys are exactly 32 bytes and redact themselves in `toString`.
+- SQLite refuses to open without a key unless `allowPlaintext: true` is
+  explicit; a key without SQLCipher fails with `CIPHER_UNAVAILABLE`.
+- SQLite enables `secure_delete` and disables `trusted_schema` where supported.
+- Web storage requires a key and binds ciphertext to `collection:id` with
+  AES-GCM associated data; tampered or swapped records fail with `CORRUPT`.
+- `rekey` re-encrypts SQLCipher and encrypted IndexedDB stores; plaintext SQLite
+  rejects it.
+- SSE clients cap the frame buffer at 1 MiB by default.
+- Adversarial tests cover wrong keys, tampering, ciphertext swapping, identifier
+  and value injection, rekeying, and logout wipe.
+
 ### Changed
 
 - `raw_lib.dart` exports the backend-neutral storage API and the memory

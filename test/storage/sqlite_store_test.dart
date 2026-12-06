@@ -387,6 +387,53 @@ void main() {
     }
   });
 
+  test('rejects identifier injection and parameterizes values', () async {
+    expect(
+      () => store.collection<User>(
+        'users"; DROP TABLE raw_meta; --',
+        codec: userCodec,
+      ),
+      throwsA(
+        isA<RawStorageException>()
+            .having((error) => error.code, 'code', 'VALIDATION_FAILED'),
+      ),
+    );
+
+    expect(
+      () => RawWhere.eq("name') OR 1=1 --", 'x'),
+      throwsA(
+        isA<RawStorageException>()
+            .having((error) => error.code, 'code', 'VALIDATION_FAILED'),
+      ),
+    );
+
+    expect(await users.get("x' OR '1'='1"), isNull);
+
+    await users.put(
+      'a',
+      const User(name: "O'Reilly", age: 36, role: 'admin'),
+    );
+    final found = await users.query(
+      RawQuery(where: RawWhere.eq('name', "O'Reilly")),
+    );
+    expect(found.single.id, 'a');
+
+    final injected = await users.query(
+      RawQuery(where: RawWhere.eq('name', "' OR 1=1 --")),
+    );
+    expect(injected, isEmpty);
+  });
+
+  test('refuses to rekey a plaintext database', () async {
+    await expectLater(
+      store.rekey(RawStorageKey.generate()),
+      throwsA(
+        isA<RawStorageException>()
+            .having((error) => error.code, 'code', 'UNSUPPORTED_CAPABILITY'),
+      ),
+    );
+  });
+
   test('rejects documents over the size limit', () async {
     final limited = await openMemory(maxDocumentBytes: 32);
     final docs = limited.collection<Json>('docs', codec: rawJsonCodec);

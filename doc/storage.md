@@ -326,8 +326,9 @@ transaction see buffered writes.
 - A `RawStorageKey` is exactly 32 bytes and redacts itself in `toString`.
 - The storage layer never persists, logs, or returns the key.
 - Keep keys in `flutter_secure_storage` (or the platform keystore/keychain).
-- Rotate by exporting and re-encrypting, or by wiping and re-syncing. There is no
-  in-place key rotation helper yet.
+- Rotate with `store.rekey(newKey)`. SQLite uses `PRAGMA rekey` (SQLCipher only);
+  web decrypts every record first, then rewrites all records and the key check in
+  one transaction. Plaintext SQLite rejects rekeying.
 - Wipe app data on logout: `clear()` every collection and delete the database.
 
 **Inputs**
@@ -368,6 +369,7 @@ transaction see buffered writes.
 | TTL | yes | yes | yes |
 | Watch | yes | yes | yes |
 | Migrations | yes | yes | yes |
+| Rekey | no | SQLCipher only | yes |
 | Encryption | none | SQLCipher | AES-256-GCM |
 | Query cost | in-memory scan | indexed SQL | decrypt + scan |
 | Max document | 1 MiB | 1 MiB | 1 MiB |

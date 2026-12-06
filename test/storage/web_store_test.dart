@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:idb_shim/idb_client_memory.dart';
 import 'package:raw_lib/client.dart';
@@ -316,6 +318,94 @@ void main() {
     final typed = migrated.collection<User>('users', codec: userCodec);
     expect((await typed.get('seed'))!.value.name, 'Seed');
     await migrated.close();
+  });
+
+  test('detects tampered ciphertext', () async {
+    await users.put('u1', const User(name: 'Ada', age: 36, role: 'admin'));
+    final raw = await factory.open('app');
+    final txn = raw.transaction('raw_docs', idbModeReadWrite);
+    final store = txn.objectStore('raw_docs');
+    final value = asJson(await store.getObject('users/u1'))!;
+    value['doc'] = 'v1.${base64Url.encode(List<int>.filled(32, 0))}';
+    await store.put(value);
+    await txn.completed;
+
+    await expectLater(
+      users.get('u1'),
+      throwsA(
+        isA<RawStorageException>()
+            .having((error) => error.code, 'code', 'CORRUPT'),
+      ),
+    );
+  });
+
+  test('binds ciphertext to the collection and id', () async {
+    await users.put('a', const User(name: 'Ada', age: 36, role: 'admin'));
+    await users.put('b', const User(name: 'Bob', age: 20, role: 'admin'));
+
+    final raw = await factory.open('app');
+    final txn = raw.transaction('raw_docs', idbModeReadWrite);
+    final store = txn.objectStore('raw_docs');
+    final first = asJson(await store.getObject('users/a'))!;
+    final second = asJson(await store.getObject('users/b'))!;
+    final firstDoc = first['doc'];
+    first['doc'] = second['doc'];
+    second['doc'] = firstDoc;
+    await store.put(first);
+    await store.put(second);
+    await txn.completed;
+
+    await expectLater(
+      users.get('a'),
+      throwsA(
+        isA<RawStorageException>()
+            .having((error) => error.code, 'code', 'CORRUPT'),
+      ),
+    );
+  });
+
+  test('rekeys every document and rejects the old key', () async {
+    await users.put('a', const User(name: 'Ada', age: 36, role: 'admin'));
+    await users.put('b', const User(name: 'Bob', age: 20, role: 'admin'));
+
+    final next = RawStorageKey.generate();
+    await store.rekey(next);
+    await store.close();
+
+    final reopened = await RawWebDocumentStore.open(
+      'app',
+      key: next,
+      factory: factory,
+    );
+    final typed = reopened.collection<User>('users', codec: userCodec);
+    expect((await typed.get('a'))!.value.name, 'Ada');
+    await reopened.close();
+
+    await expectLater(
+      RawWebDocumentStore.open('app', key: key, factory: factory),
+      throwsA(
+        isA<RawStorageException>()
+            .having((error) => error.code, 'code', 'INVALID_KEY'),
+      ),
+    );
+  });
+
+  test('wipes deleted records and redacts the key', () async {
+    await users.put('a', const User(name: 'Ada', age: 36, role: 'admin'));
+    expect(await users.clear(), 1);
+
+    final raw = await factory.open('app');
+    final txn = raw.transaction('raw_docs', idbModeReadOnly);
+    expect(await txn.objectStore('raw_docs').getObject('users/a'), isNull);
+    await txn.completed;
+    raw.close();
+
+    expect(key.toString(), isNot(contains(key.toHex())));
+    expect(key.toString(), isNot(contains(key.toBase64())));
+    expect(
+      () => RawStorageKey(List<int>.filled(31, 0)),
+      throwsA(isA<RawStorageException>()),
+    );
   });
 
   test('clear removes every document', () async {

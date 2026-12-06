@@ -87,7 +87,7 @@ class RawWebDocumentStore implements RawDocumentStore {
 
   final Database _db;
   final RawStorageOptions _options;
-  final _WebCipher _cipher;
+  _WebCipher _cipher;
   final DateTime Function() _clock;
   final int _maxDocumentBytes;
   final Map<String, _WebCollectionState> _states =
@@ -303,6 +303,34 @@ class RawWebDocumentStore implements RawDocumentStore {
         removed += await collection.purgeExpired();
       }
       return removed;
+    });
+  }
+
+  /// Re-encrypts every document with [newKey].
+  ///
+  /// All records are decrypted first, then written with the new key together
+  /// with a new key-check record in one IndexedDB transaction. If any record
+  /// fails authentication the rekey aborts before writing.
+  Future<void> rekey(RawStorageKey newKey) async {
+    _assertOpen();
+    await _serialize(() async {
+      final next = _WebCipher(newKey);
+      final records = await _loadAllRecords();
+      final resealed = <_WebRecord>[];
+      for (final record in records) {
+        final clear =
+            await _cipher.open(record.collection, record.id, record.doc);
+        resealed.add(
+          record.withDoc(
+            await next.seal(record.collection, record.id, clear),
+          ),
+        );
+      }
+      await _writeRekey(
+        resealed,
+        await next.seal('__meta__', 'key_check', 'raw_lib'),
+      );
+      _cipher = next;
     });
   }
 
@@ -639,6 +667,57 @@ class RawWebDocumentStore implements RawDocumentStore {
       );
     }
     return json;
+  }
+
+  Future<List<_WebRecord>> _loadAllRecords() async {
+    try {
+      final txn = _db.transaction('raw_docs', idbModeReadOnly);
+      final records = <_WebRecord>[];
+      await for (final cursor
+          in txn.objectStore('raw_docs').openCursor(autoAdvance: true)) {
+        final map = asJson(cursor.value);
+        if (map == null) continue;
+        final record = _WebRecord.fromMap(map);
+        if (record != null) records.add(record);
+      }
+      await txn.completed;
+      return records;
+    } catch (error) {
+      throw RawStorageException(
+        'ADAPTER_ERROR',
+        'Could not read the database for rekey',
+        cause: error,
+      );
+    }
+  }
+
+  Future<void> _writeRekey(
+    List<_WebRecord> records,
+    String keyCheck,
+  ) async {
+    try {
+      final txn = _db.transactionList(
+        <String>['raw_docs', 'raw_meta'],
+        idbModeReadWrite,
+      );
+      final docs = txn.objectStore('raw_docs');
+      for (final record in records) {
+        unawaited(docs.put(record.toMap()));
+      }
+      unawaited(
+        txn.objectStore('raw_meta').put(<String, dynamic>{
+          'key': 'key_check',
+          'value': keyCheck,
+        }),
+      );
+      await txn.completed;
+    } catch (error) {
+      throw RawStorageException(
+        'ADAPTER_ERROR',
+        'Could not write the rekeyed database',
+        cause: error,
+      );
+    }
   }
 
   Future<List<_WebRecord>> _loadRecords(String collection) async {
@@ -996,6 +1075,15 @@ class _WebRecord {
 
   bool isExpired(DateTime now) =>
       expiresAt != null && expiresAt! <= now.millisecondsSinceEpoch;
+
+  _WebRecord withDoc(String next) => _WebRecord(
+        collection: collection,
+        id: id,
+        doc: next,
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+        expiresAt: expiresAt,
+      );
 
   Map<String, Object?> toMap() => <String, Object?>{
         'key': key,

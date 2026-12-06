@@ -101,4 +101,31 @@ void main() {
     expect(notification.id, 'n1');
     expect(notification.title, isNull);
   });
+
+  test('caps the SSE frame buffer', () async {
+    final dio = Dio()
+      ..httpClientAdapter = MockHttpAdapter(
+        (request) => ResponseBody.fromString(
+          'data: ${'x' * 128}',
+          200,
+          headers: <String, List<String>>{
+            Headers.contentTypeHeader: <String>['text/event-stream'],
+          },
+        ),
+      );
+
+    final client = RawSseClient(
+      url: Uri.parse('https://api.test/rawly/stream'),
+      dio: dio,
+      maxBufferBytes: 32,
+    );
+
+    await expectLater(
+      client.subscribe(<Intent>[Intent.stream('Counter:ticks')]).first,
+      throwsA(
+        isA<RawLibException>()
+            .having((error) => error.code, 'code', 'ADAPTER_ERROR'),
+      ),
+    );
+  });
 }

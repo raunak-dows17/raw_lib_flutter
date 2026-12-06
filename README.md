@@ -79,6 +79,7 @@ dart run example/quickstart.dart
 - [Migrating from 1.x, GetX, or Bloc](#migrating-from-1x-getx-or-bloc)
 - [State framework in depth](doc/state.md)
 - [Storage in depth](doc/storage.md)
+- [Security model](doc/security.md)
 - [Releasing and auto-publishing](doc/releasing.md)
 
 ---
@@ -779,8 +780,19 @@ not log them, and wipe the database on logout:
 await users.clear();      // or iterate every collection
 ```
 
-See [`doc/storage.md`](doc/storage.md) for the full contract, security model,
-and backend differences.
+Rotate a key without losing data:
+
+```dart
+await sqliteStore.rekey(newKey);   // PRAGMA rekey, SQLCipher only
+await webStore.rekey(newKey);      // re-encrypts IndexedDB in one transaction
+```
+
+SQLite refuses to open without a key unless `allowPlaintext: true` is explicit,
+and a key without SQLCipher fails with `CIPHER_UNAVAILABLE`. Web storage always
+requires a key and binds ciphertext to `collection:id` with AES-GCM associated
+data. See [`doc/storage.md`](doc/storage.md) for the full contract and
+[`doc/security.md`](doc/security.md) for the threat model, adversarial tests,
+and known limitations.
 
 ## Platform support
 
